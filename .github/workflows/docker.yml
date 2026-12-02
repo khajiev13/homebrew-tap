@@ -34,6 +34,19 @@ jobs:
       - name: Build released image and paste a public snippet on X11
         if: runner.os == 'Linux'
         run: xvfb-run -a python test/docker_release.py
-      - name: Run released host launcher and paste controlled bytes into a native editor
-        if: runner.os != 'Linux'
+      - name: Paste controlled bytes into a native macOS editor
+        if: runner.os == 'macOS'
         run: python test/docker_release.py --host-bridge-only
+      - name: Paste controlled bytes with Windows PowerShell 5.1 and PowerShell 7
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          set "PSModulePath="
+          python test/docker_release.py --host-bridge-only
+      - name: Inspect PowerShell module lookup after a Windows failure
+        if: failure() && runner.os == 'Windows'
+        shell: cmd
+        run: |
+          set "PSModulePath="
+          powershell.exe -NoProfile -Command "$PSVersionTable.PSVersion.ToString(); $env:PSModulePath; (Get-Module -ListAvailable Microsoft.PowerShell.Security).Path"
+          pwsh.exe -NoProfile -Command "$PSVersionTable.PSVersion.ToString(); $env:PSModulePath; (Get-Module -ListAvailable Microsoft.PowerShell.Security).Path"

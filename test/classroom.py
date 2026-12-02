@@ -44,17 +44,31 @@ window.add(view)
 window.show_all()
 buffer = view.get_buffer()
 clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+completed = False
 def finish(*_):
+    global completed
+    completed = True
     start, end = buffer.get_bounds()
     sys.stdout.buffer.write(buffer.get_text(start, end, True).encode())
     Gtk.main_quit()
 buffer.connect("paste-done", finish)
+def finish_empty(_clipboard, selection, *_):
+    # GTK/X11 treats a zero-byte UTF8_STRING paste as a no-op and omits
+    # paste-done. Confirm the actual selection length before accepting it.
+    if not completed and selection.get_length() == 0:
+        finish()
 def begin_paste():
+    # Wayland delivers the selection offer after the editor's surface is mapped.
+    if not clipboard.wait_is_text_available():
+        return True
     buffer.paste_clipboard(clipboard, None, True)
+    clipboard.request_contents(Gdk.Atom.intern("UTF8_STRING", False), finish_empty)
     return False
-GLib.idle_add(begin_paste)
+GLib.timeout_add(25, begin_paste)
 GLib.timeout_add_seconds(8, Gtk.main_quit)
 Gtk.main()
+if not completed:
+    sys.exit("GTK did not complete a clipboard paste.")
 """
     return run(["/usr/bin/python3", "-c", script]).stdout
 

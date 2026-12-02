@@ -1,0 +1,39 @@
+name: Verify published Docker kit
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Formula/terminal-copy.rb'
+      - 'test/docker_release.py'
+      - 'test/classroom.py'
+      - '.github/workflows/docker.yml'
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, check: Docker and X11 editor}
+          - {os: macos-latest, check: AppKit bridge with controlled container output}
+          - {os: windows-latest, check: PowerShell bridges with controlled container output}
+    name: ${{ matrix.check }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install X11 and GTK
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xclip xvfb xauth python3-gi gir1.2-gtk-3.0
+      - name: Build released image and paste a public snippet on X11
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python test/docker_release.py
+      - name: Run released host launcher and paste controlled bytes into a native editor
+        if: runner.os != 'Linux'
+        run: python test/docker_release.py --host-bridge-only

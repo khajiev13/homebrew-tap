@@ -6,14 +6,30 @@ import io
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
 import zipfile
+from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, urlopen
 
 from classroom import paste
+
+
+class InstallPage(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.kit_href: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        if tag == "a" and values.get("id") == "docker-client-download":
+            if self.kit_href is not None:
+                raise ValueError("Install page contains multiple Docker kit links")
+            self.kit_href = values.get("href")
 
 
 def fetch_kit(directory: Path) -> None:
@@ -27,10 +43,25 @@ def fetch_kit(directory: Path) -> None:
 
     version = field("version")
     wheel_url = field("url")
-    expected_wheel = wheel_url.rsplit("/", 1)[1]
-    url = wheel_url.rsplit("/", 1)[0] + f"/terminal-copy-docker-{version}.zip"
-    request = Request(url, headers={"User-Agent": f"terminal-copy/{version} release-check"})
-    with urlopen(request, timeout=45) as response:
+    origin = urlsplit(wheel_url)
+    assert origin.scheme == "https" and origin.netloc
+    expected_wheel = origin.path.rsplit("/", 1)[1]
+    headers = {"User-Agent": f"terminal-copy/{version} release-check"}
+    home = urljoin(wheel_url, "/")
+    page = InstallPage()
+    with urlopen(Request(home, headers=headers), timeout=45) as response:
+        assert urlsplit(response.geturl())[:2] == origin[:2]
+        page.feed(response.read().decode("utf-8"))
+    page.close()
+    if not page.kit_href:
+        raise ValueError("Install page did not link the current Docker kit")
+    url = urljoin(home, page.kit_href)
+    kit = urlsplit(url)
+    assert kit[:2] == origin[:2] and not kit.query and not kit.fragment
+    assert re.fullmatch(rf"/releases/terminal-copy-docker-{re.escape(version)}(?:-r[1-9][0-9]*)?\.zip",
+                        kit.path), f"Unexpected Docker kit for wheel {version}: {kit.path}"
+    with urlopen(Request(url, headers=headers), timeout=45) as response:
+        assert response.geturl() == url
         data = response.read()
     names = {"Dockerfile", "desktop_bridge.py", "terminal-copy", "terminal-copy.ps1", expected_wheel}
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -92,7 +123,16 @@ def main() -> None:
         env.pop("TERMINAL_COPY_DOCKER_NETWORK", None)
         if args.host_bridge_only:
             docker_output_fixture(directory)
-            env.update(PATH=str(directory) + os.pathsep + env["PATH"], TC_FIXTURE=str(sample))
+            paths = [str(directory), env["PATH"]]
+            if sys.platform == "win32":
+                # Two applications match even if the runner happens to have no system Docker.
+                # Selecting the second executable would run where.exe and produce no snippet.
+                second = directory / "second Docker installation"
+                second.mkdir()
+                shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32" / "where.exe",
+                                second / "docker.exe")
+                paths.insert(1, str(second))
+            env.update(PATH=os.pathsep.join(paths), TC_FIXTURE=str(sample))
         else:
             subprocess.run(["docker", "build", "-t", image, str(kit)], check=True, timeout=360)
 
